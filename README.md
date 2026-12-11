@@ -3,7 +3,7 @@
 Repositório público centralizado de **GitHub Actions Reusable Workflows** e regras de revisão de código (**Gemini Code Assist**) para todos os projetos privados e públicos da conta `OtavianoM` no plano **GitHub Free**.
 
 > **Por que este repositório é público?**
-> No plano GitHub Free pessoal, repositórios privados só podem chamar Reusable Workflows (`workflow_call`) hospedados em repositórios **públicos**. Este repositório contém **apenas workflows genéricos** (nenhum segredo ou código proprietário).
+> No plano GitHub Free pessoal, repositórios privados só podem chamar Reusable Workflows (`workflow_call`) hospedados em repositórios **públicos**. Este repositório contém **apenas workflows genéricos**.
 
 ## Workflows Disponíveis
 
