@@ -6,7 +6,7 @@ on:
       model:
         description: "Modelo Gemini do Google AI Studio"
         type: string
-        default: "gemini-2.5-flash"
+        default: "gemini-3.5-flash-lite"
       styleguide-path:
         description: "Caminho do styleguide no repositório"
         type: string
@@ -61,7 +61,7 @@ jobs:
             const prNumber = process.env.PR_NUMBER;
             const prTitle = process.env.PR_TITLE || "";
             const headSha = (process.env.PR_HEAD_SHA || "").slice(0, 7);
-            const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+            const requestedModel = (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").trim();
             const styleguidePath = process.env.STYLEGUIDE_PATH || ".gemini/styleguide.md";
             const maxDiffChars = parseInt(process.env.MAX_DIFF_CHARS || "45000", 10);
 
@@ -144,29 +144,85 @@ jobs:
               "```",
             ].join("\n");
 
-            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-            const aiRes = await fetch(geminiUrl, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "x-goog-api-key": apiKey,
-              },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: {
-                  temperature: 0.2,
-                  maxOutputTokens: 2048,
+            async function callGemini(modelName) {
+              const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+              return fetch(geminiUrl, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": apiKey,
                 },
-              }),
-            });
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: prompt }] }],
+                  generationConfig: {
+                    temperature: 0.2,
+                    maxOutputTokens: 2048,
+                  },
+                }),
+              });
+            }
 
-            if (!aiRes.ok) {
-              const errBody = await aiRes.text();
-              if (aiRes.status === 429) {
+            async function discoverFallbackFlashModels() {
+              try {
+                const listRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+                  headers: { "x-goog-api-key": apiKey },
+                });
+                if (!listRes.ok) return [];
+                const data = await listRes.json();
+                return (data.models || [])
+                  .filter(
+                    (m) =>
+                      Array.isArray(m.supportedGenerationMethods) &&
+                      m.supportedGenerationMethods.includes("generateContent") &&
+                      /gemini-.*flash/i.test(m.name || "")
+                  )
+                  .map((m) => String(m.name).replace(/^models\//, ""))
+                  .reverse();
+              } catch {
+                return [];
+              }
+            }
+
+            const candidates = Array.from(
+              new Set([
+                requestedModel,
+                "gemini-3.5-flash-lite",
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash",
+              ])
+            );
+
+            let aiRes = null;
+            let usedModel = requestedModel;
+            let lastErrBody = "";
+
+            for (const candidate of candidates) {
+              usedModel = candidate;
+              aiRes = await callGemini(candidate);
+              if (aiRes.ok || aiRes.status !== 404) break;
+              lastErrBody = await aiRes.text();
+              console.log(`::notice::Modelo '${candidate}' indisponível (HTTP 404). Tentando próximo fallback...`);
+            }
+
+            if (aiRes && aiRes.status === 404) {
+              const discovered = (await discoverFallbackFlashModels()).filter((m) => !candidates.includes(m));
+              for (const candidate of discovered.slice(0, 3)) {
+                usedModel = candidate;
+                aiRes = await callGemini(candidate);
+                if (aiRes.ok || aiRes.status !== 404) break;
+                lastErrBody = await aiRes.text();
+                console.log(`::notice::Modelo descoberto '${candidate}' indisponível (HTTP 404).`);
+              }
+            }
+
+            if (!aiRes || !aiRes.ok) {
+              const status = aiRes ? aiRes.status : 0;
+              const errBody = lastErrBody || (aiRes ? await aiRes.text() : "Sem resposta");
+              if (status === 429) {
                 console.log(`::warning::Cota temporária da API Gemini atingida (HTTP 429). Review pulado sem bloquear o PR.`);
                 return;
               }
-              throw new Error(`Erro na API Gemini (HTTP ${aiRes.status}): ${errBody.slice(0, 500)}`);
+              throw new Error(`Erro na API Gemini (HTTP ${status}, modelo ${usedModel}): ${errBody.slice(0, 500)}`);
             }
 
             const aiJson = await aiRes.json();
@@ -177,7 +233,7 @@ jobs:
             const marker = "<!-- odin-gemini-ai-review -->";
             const commentBody = [
               marker,
-              `## 🤖 ODIN AI Code Review (\`${model}\`)`,
+              `## 🤖 ODIN AI Code Review (\`${usedModel}\`)`,
               `_Commit analisado: \`${headSha}\`_`,
               "",
               reviewText,
