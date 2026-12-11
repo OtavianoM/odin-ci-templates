@@ -28,6 +28,15 @@ jobs:
   security:
     uses: OtavianoM/odin-ci-templates/.github/workflows/security.yml@main
 
+  ai-review:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: OtavianoM/odin-ci-templates/.github/workflows/ai-review.yml@main
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
   backend-java:
     uses: OtavianoM/odin-ci-templates/.github/workflows/java-ci.yml@main
     with:
