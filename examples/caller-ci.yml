@@ -1,0 +1,70 @@
+name: CI/CD Pipeline (ODIN Default)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_k6:
+        description: "Executar teste de performance k6"
+        type: boolean
+        default: false
+      k6_vus:
+        description: "k6 VUs (usuários virtuais)"
+        type: string
+        default: "10"
+      k6_duration:
+        description: "k6 Duração (ex: 30s, 2m)"
+        type: string
+        default: "30s"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    uses: OtavianoM/odin-ci-templates/.github/workflows/security.yml@main
+
+  backend-java:
+    uses: OtavianoM/odin-ci-templates/.github/workflows/java-ci.yml@main
+    with:
+      working-directory: "backend"
+      java-version: "17"
+      run-spotbugs: true
+      fail-on-spotbugs: false
+
+  frontend-node:
+    uses: OtavianoM/odin-ci-templates/.github/workflows/node-ci.yml@main
+    with:
+      working-directory: "frontend"
+      node-version: "20"
+
+  # Descomente para projetos Python:
+  # python-service:
+  #   uses: OtavianoM/odin-ci-templates/.github/workflows/python-ci.yml@main
+  #   with:
+  #     working-directory: "."
+  #     python-version: "3.11"
+
+  performance-k6:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_k6 == true
+    uses: OtavianoM/odin-ci-templates/.github/workflows/k6.yml@main
+    with:
+      script-path: "k6/smoke.js"
+      vus: ${{ inputs.k6_vus || '10' }}
+      duration: ${{ inputs.k6_duration || '30s' }}
+    secrets:
+      K6_BASE_URL: ${{ secrets.K6_BASE_URL }}
+      K6_AUTH_TOKEN: ${{ secrets.K6_AUTH_TOKEN }}
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [security, backend-java, frontend-node]
+    uses: OtavianoM/odin-ci-templates/.github/workflows/deploy.yml@main
+    with:
+      environment: "production"
+    secrets:
+      DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}

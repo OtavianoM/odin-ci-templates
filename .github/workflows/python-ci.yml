@@ -1,0 +1,82 @@
+name: ODIN Python CI (Ruff + Pytest + Coverage)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Diretório do projeto Python (ex: . ou api)"
+        required: false
+        type: string
+        default: "."
+      python-version:
+        description: "Versão do Python"
+        required: false
+        type: string
+        default: "3.11"
+      run-ruff:
+        description: "Executar lint com Ruff"
+        required: false
+        type: boolean
+        default: true
+      fail-on-ruff:
+        description: "Falhar pipeline se Ruff encontrar apontamentos"
+        required: false
+        type: boolean
+        default: false
+      run-pytest:
+        description: "Executar testes com Pytest"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  python-lint-test:
+    name: Python Lint & Tests (${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ inputs.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e ".[dev]" || pip install -e .; fi
+          pip install --quiet ruff pytest pytest-cov
+
+      - name: Run Ruff Lint
+        if: ${{ inputs.run-ruff }}
+        run: |
+          if [ "${{ inputs.fail-on-ruff }}" = "true" ]; then
+            ruff check .
+          else
+            ruff check . || true
+          fi
+
+      - name: Run Pytest with Coverage
+        if: ${{ inputs.run-pytest }}
+        run: |
+          if ls test_*.py tests/ 1>/dev/null 2>&1; then
+            pytest --cov=. --cov-report=term-missing --cov-report=xml
+          else
+            echo "Nenhum diretório/arquivo de teste pytest encontrado."
+          fi
+
+      - name: Upload Coverage Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-coverage-report
+          path: "${{ inputs.working-directory }}/coverage.xml"
+          if-no-files-found: ignore
+          retention-days: 7

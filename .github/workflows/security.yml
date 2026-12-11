@@ -1,0 +1,88 @@
+name: ODIN Security Scan (Gitleaks + Trivy + Semgrep)
+
+on:
+  workflow_call:
+    inputs:
+      trivy-severity:
+        description: "Severidades que devem gerar alerta/falha no Trivy"
+        required: false
+        type: string
+        default: "CRITICAL,HIGH"
+      fail-on-trivy:
+        description: "Falhar pipeline se Trivy encontrar vulnerabilidades"
+        required: false
+        type: boolean
+        default: false
+      run-semgrep:
+        description: "Executar SAST com Semgrep (gratuito, sem conta)"
+        required: false
+        type: boolean
+        default: true
+      fail-on-semgrep:
+        description: "Falhar pipeline se Semgrep encontrar apontamentos"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  gitleaks:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Gitleaks CLI (100% free, no license key required)
+        run: |
+          GITLEAKS_VERSION="8.21.2"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          rm gitleaks.tar.gz
+
+      - name: Run Gitleaks secret detection
+        run: gitleaks detect --source . --verbose --redact
+
+  trivy:
+    name: Vulnerability Scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "table"
+          ignore-unfixed: true
+          severity: ${{ inputs.trivy-severity }}
+          exit-code: ${{ inputs.fail-on-trivy && '1' || '0' }}
+
+  semgrep:
+    name: SAST Scan (Semgrep)
+    if: ${{ inputs.run-semgrep }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python for Semgrep
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Semgrep
+        run: pip install --quiet semgrep
+
+      - name: Run Semgrep SAST
+        run: |
+          SEMGREP_FLAGS="--config p/default --config p/security-audit --metrics=off"
+          if [ "${{ inputs.fail-on-semgrep }}" = "true" ]; then
+            semgrep scan $SEMGREP_FLAGS --error .
+          else
+            semgrep scan $SEMGREP_FLAGS .
+          fi

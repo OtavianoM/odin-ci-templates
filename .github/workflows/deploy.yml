@@ -1,0 +1,46 @@
+name: ODIN CD Deploy (Webhook / Render / Vercel)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Nome do ambiente (staging, production)"
+        required: false
+        type: string
+        default: "production"
+      http-method:
+        description: "Método HTTP do Deploy Hook (POST ou GET)"
+        required: false
+        type: string
+        default: "POST"
+    secrets:
+      DEPLOY_HOOK_URL:
+        description: "URL do Deploy Hook (Render, Vercel, Railway, etc.)"
+        required: false
+
+jobs:
+  deploy:
+    name: Deploy (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Deploy Hook
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "### ODIN CD Deploy (\`${{ inputs.environment }}\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Deploy não disparado: secret \`DEPLOY_HOOK_URL\` não configurado neste repositório." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "Disparando deploy para ambiente ${{ inputs.environment }}..."
+          HTTP_STATUS=$(curl -sS -o /tmp/deploy-response.txt -w "%{http_code}" -X "${{ inputs.http-method }}" "$DEPLOY_HOOK_URL")
+          echo "HTTP Status: $HTTP_STATUS"
+
+          if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "Falha no Deploy Hook (HTTP $HTTP_STATUS)"
+            exit 1
+          fi
+
+          echo "### ODIN CD Deploy (\`${{ inputs.environment }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Deploy disparado com sucesso (HTTP \`$HTTP_STATUS\`)." >> "$GITHUB_STEP_SUMMARY"

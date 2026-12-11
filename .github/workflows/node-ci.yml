@@ -1,0 +1,71 @@
+name: ODIN Node CI (Install + Lint + Test + Build)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Diretório do projeto Node (ex: . ou frontend)"
+        required: false
+        type: string
+        default: "."
+      node-version:
+        description: "Versão do Node.js"
+        required: false
+        type: string
+        default: "20"
+      package-manager:
+        description: "Gerenciador de pacotes (npm, pnpm, yarn)"
+        required: false
+        type: string
+        default: "npm"
+      run-build:
+        description: "Executar script build"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  node-build-test:
+    name: Node Lint, Tests & Build (${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ inputs.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ inputs.package-manager }}
+          cache-dependency-path: "${{ inputs.working-directory }}/package-lock.json"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run Lint (if configured)
+        run: npm run lint --if-present
+
+      - name: Run Typecheck (if configured)
+        run: npm run typecheck --if-present
+
+      - name: Run Tests (if configured)
+        run: npm test --if-present -- --watchAll=false --ci || npm test --if-present
+
+      - name: Run Build
+        if: ${{ inputs.run-build }}
+        run: npm run build --if-present
+
+      - name: Publish Node CI Summary
+        if: always()
+        run: |
+          echo "### Node CI Summary (\`${{ inputs.working-directory }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Node.js: \`$(node -v)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Status: \`${{ job.status }}\`" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,101 @@
+name: ODIN Java CI (Maven + JUnit + JaCoCo + SpotBugs)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Diretório do projeto Maven (ex: . ou backend)"
+        required: false
+        type: string
+        default: "."
+      java-version:
+        description: "Versão do JDK (ex: 17, 21)"
+        required: false
+        type: string
+        default: "17"
+      java-distribution:
+        description: "Distribuição do JDK"
+        required: false
+        type: string
+        default: "temurin"
+      maven-args:
+        description: "Argumentos extras do Maven"
+        required: false
+        type: string
+        default: "-B -ntp"
+      run-spotbugs:
+        description: "Executar análise estática SpotBugs"
+        required: false
+        type: boolean
+        default: true
+      fail-on-spotbugs:
+        description: "Falhar pipeline se SpotBugs encontrar bugs"
+        required: false
+        type: boolean
+        default: false
+      run-jacoco:
+        description: "Gerar relatório de cobertura JaCoCo"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  java-build-test:
+    name: Java Build, Tests & SpotBugs (${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ inputs.java-version }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: ${{ inputs.java-distribution }}
+          cache: "maven"
+          cache-dependency-path: "${{ inputs.working-directory }}/pom.xml"
+
+      - name: Run Maven Build, Tests & Coverage
+        run: |
+          if [ "${{ inputs.run-jacoco }}" = "true" ]; then
+            mvn ${{ inputs.maven-args }} org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report
+          else
+            mvn ${{ inputs.maven-args }} test
+          fi
+
+      - name: Run SpotBugs Static Analysis
+        if: ${{ inputs.run-spotbugs }}
+        run: |
+          mvn ${{ inputs.maven-args }} compile com.github.spotbugs:spotbugs-maven-plugin:4.8.6.6:check \
+            -Dspotbugs.failOnError=${{ inputs.fail-on-spotbugs }} \
+            -Dspotbugs.effort=Max \
+            -Dspotbugs.threshold=Medium
+
+      - name: Publish JUnit & JaCoCo Summary
+        if: always()
+        run: |
+          echo "### Java CI Summary (\`${{ inputs.working-directory }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f target/site/jacoco/jacoco.csv ]; then
+            awk -F',' 'NR>1 { missed+=$4; covered+=$5 } END {
+              total = missed + covered;
+              pct = (total > 0) ? (covered * 100.0 / total) : 0;
+              printf "- **Cobertura de Instruções (JaCoCo):** %.2f%% (%d/%d)\n", pct, covered, total;
+            }' target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Relatório JaCoCo não gerado (verifique se há testes unitários)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload JaCoCo & SpotBugs Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-reports-${{ strategy.job-index }}
+          path: |
+            ${{ inputs.working-directory }}/target/site/jacoco/
+            ${{ inputs.working-directory }}/target/spotbugsXml.xml
+            ${{ inputs.working-directory }}/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 7

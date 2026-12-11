@@ -1,0 +1,84 @@
+name: ODIN Performance Test (k6)
+
+on:
+  workflow_call:
+    inputs:
+      script-path:
+        description: "Caminho do script k6 no repositório chamador"
+        required: false
+        type: string
+        default: "k6/smoke.js"
+      vus:
+        description: "Número de usuários virtuais (VUs)"
+        required: false
+        type: string
+        default: "5"
+      duration:
+        description: "Duração do teste (ex: 15s, 30s, 2m)"
+        required: false
+        type: string
+        default: "15s"
+      base-url:
+        description: "URL base opcional (se omitida, usa secret K6_BASE_URL)"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      K6_BASE_URL:
+        description: "URL alvo do teste k6 (ex: https://meu-app.onrender.com)"
+        required: false
+      K6_AUTH_TOKEN:
+        description: "Token opcional para endpoints autenticados"
+        required: false
+
+jobs:
+  k6-test:
+    name: k6 Performance (${{ inputs.script-path }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check target URL and script
+        id: check
+        env:
+          TARGET_URL: ${{ inputs.base-url || secrets.K6_BASE_URL }}
+        run: |
+          if [ -z "$TARGET_URL" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### k6 Performance Test" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Ignorado: configure o secret \`K6_BASE_URL\` ou informe \`base-url\` para executar." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ ! -f "${{ inputs.script-path }}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### k6 Performance Test" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Ignorado: script \`${{ inputs.script-path }}\` não encontrado." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Install k6
+        if: steps.check.outputs.skip == 'false'
+        uses: grafana/setup-k6-action@v1
+
+      - name: Execute k6 script
+        if: steps.check.outputs.skip == 'false'
+        env:
+          BASE_URL: ${{ inputs.base-url || secrets.K6_BASE_URL }}
+          AUTH_TOKEN: ${{ secrets.K6_AUTH_TOKEN }}
+        run: |
+          k6 run \
+            --vus "${{ inputs.vus }}" \
+            --duration "${{ inputs.duration }}" \
+            --summary-export=k6-summary.json \
+            "${{ inputs.script-path }}"
+
+      - name: Upload k6 Summary
+        if: always() && steps.check.outputs.skip == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-summary
+          path: k6-summary.json
+          if-no-files-found: ignore
+          retention-days: 7
